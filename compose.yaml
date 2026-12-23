@@ -1,0 +1,45 @@
+services:
+  # DynamoDB e SQS locais. Crie a tabela e as filas do jeito que o seu desenho pedir.
+  localstack:
+    image: localstack/localstack:4.7
+    ports: ["4566:4566"]
+    environment:
+      SERVICES: dynamodb,sqs
+      AWS_DEFAULT_REGION: us-east-1
+    healthcheck:
+      test: ["CMD-SHELL", "awslocal dynamodb list-tables && awslocal sqs list-queues"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  simulador:
+    build:
+      context: .
+      dockerfile: simulador/Dockerfile
+    ports: ["9090:9090"]
+    environment:
+      # Use host.docker.internal se executar a API diretamente no host.
+      ATLAS_WEBHOOK_URL: ${ATLAS_WEBHOOK_URL:-http://orquestrador:8080/webhooks/atlas}
+      BOREAL_WEBHOOK_URL: ${BOREAL_WEBHOOK_URL:-http://orquestrador:8080/webhooks/boreal}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+
+  orquestrador:
+    build: .
+    ports: ["8080:8080"]
+    environment:
+      LOCALSTACK_URL: http://localstack:4566
+      GATEWAY_URL: http://simulador:9090
+      ENABLE_INTERNAL_RENEWALS: ${ENABLE_INTERNAL_RENEWALS:-false}
+      BOREAL_RECONCILIATION_TIMEOUT: ${BOREAL_RECONCILIATION_TIMEOUT:-10m}
+      PAYMENT_WAIT_MESSAGE_AFTER: ${PAYMENT_WAIT_MESSAGE_AFTER:-10s}
+    depends_on:
+      localstack:
+        condition: service_healthy
+      simulador:
+        condition: service_started
+    stop_grace_period: 25s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
