@@ -1,0 +1,28 @@
+name: Go
+on: [push, pull_request]
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Formatação e análise estática
+        run: |
+          test -z "$(gofmt -l cmd internal legado)"
+          go vet ./...
+      - name: Subir ambiente local
+        run: docker compose up -d --build --wait
+      - name: Testes unitários e integração
+        env:
+          TEST_LOCALSTACK_URL: http://localhost:4566
+          TEST_API_URL: http://localhost:8080
+          TEST_SIMULATOR_URL: http://localhost:9090
+        run: go test -race -count=1 ./...
+      - name: Logs em caso de falha
+        if: failure()
+        run: docker compose logs --tail=100
+      - name: Parar ambiente
+        if: always()
+        run: docker compose down
