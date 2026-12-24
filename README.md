@@ -174,29 +174,36 @@ curl -i http://localhost:8080/v1/payments \
   -d '{"amount":1050,"currency":"USD","cardToken":"tok_ok","customerRef":"cliente-demo"}'
 ```
 
-Acompanhe com `GET /v1/payments/{id}` ou pelos logs de `docker compose logs -f orquestrador`.
-Um timeout sem resultado confirmado aparece como `UNKNOWN`. Enquanto o pagamento
-estiver em `PROCESSING` ou `UNKNOWN`, a consulta inclui uma mensagem de acompanhamento
-a partir de 10 segundos desde a aceitação. O prazo é configurável com
-`PAYMENT_WAIT_MESSAGE_AFTER`, por exemplo `PAYMENT_WAIT_MESSAGE_AFTER=15s docker compose up -d`.
-Ao chegar a um estado final, a consulta deixa de incluir a mensagem.
-Para cobranças inconclusivas do Boreal, o período de consulta é configurado com
-`BOREAL_RECONCILIATION_TIMEOUT` e dura 10 minutos por padrão. Ao vencer, a aplicação registra
-a pendência no documento do pagamento, emite `pagamento_requer_conciliacao` e para de consultar.
-Um webhook conclusivo pode resolver a pendência. O pagamento segue em `UNKNOWN` até a confirmação.
-No estorno Atlas, um `503` durante a retentativa mantém a reserva se o envio anterior
-teve resultado inconclusivo. A aplicação reutiliza a mesma chave e encaminha o estorno
-para conciliação com a reserva intacta após oito chamadas sem confirmação.
-Para habilitar o relógio de teste das renovações, suba com
-`ENABLE_INTERNAL_RENEWALS=true docker compose up -d`. A rota interna devolve `202`
-após disponibilizar os ciclos vencidos para o mesmo fluxo assíncrono da SQS.
-O campo `subscriptionsScheduled` conta as assinaturas que ganharam trabalho elegível
-nesta execução. Se um conflito impedir o agendamento após as retentativas, a rota
-devolve `503` com a contagem parcial. Repita a chamada com a mesma data para
-retomar as assinaturas restantes.
-Se a cobrança de um ciclo entrar em conciliação, a assinatura sai da agenda de trabalho
-e mantém o pagamento do ciclo vinculado. A confirmação conclusiva reativa a assinatura
-na mesma transação do pagamento e preserva o vencimento original como base do próximo ciclo.
+Consulte o status do pagamento com `GET /v1/payments/{id}`. Para acompanhar a execução do serviço,
+use `docker compose logs -f orquestrador`. Se uma chamada ao gateway expirar sem confirmar o
+resultado da cobrança, o pagamento fica em `UNKNOWN`.
+
+A partir de 10 segundos após a aceitação do pedido, a consulta inclui o campo `message` enquanto
+o pagamento estiver em `PROCESSING` ou `UNKNOWN`. A mensagem avisa ao cliente que o processo ainda
+está em andamento. Quando o pagamento chega a um estado final, o campo é omitido. Para alterar o
+prazo padrão para 15 segundos, use `PAYMENT_WAIT_MESSAGE_AFTER=15s docker compose up -d`.
+
+Para uma cobrança inconclusiva no Boreal, a aplicação consulta o gateway durante a janela definida
+por `BOREAL_RECONCILIATION_TIMEOUT`, que é de 10 minutos por padrão. Se o prazo acabar sem confirmação,
+a aplicação encerra as consultas, registra a pendência no documento do pagamento e emite o log
+`pagamento_requer_conciliacao`. O pagamento continua em `UNKNOWN` até a confirmação, que pode chegar
+por webhook.
+
+Se uma tentativa de estorno no Atlas tiver resultado inconclusivo e a retentativa retornar `503`,
+o valor continua reservado. As retentativas usam a mesma chave de idempotência. Após oito chamadas
+sem confirmação, a aplicação encaminha o estorno para conciliação com a reserva intacta.
+
+Para testar as renovações com uma data informada por você, habilite a rota com
+`ENABLE_INTERNAL_RENEWALS=true docker compose up -d` e chame `POST /internal/run-renewals`. A rota
+responde `202` depois de disponibilizar os ciclos vencidos para processamento assíncrono via SQS.
+O campo `subscriptionsScheduled` indica quantas assinaturas receberam trabalho elegível nessa
+execução. Se um conflito persistir após as retentativas, a rota devolve `503` com a contagem parcial.
+Repita a chamada com a mesma data para agendar as assinaturas restantes.
+
+Quando a cobrança de um ciclo entra em conciliação, a aplicação pausa o agendamento da assinatura
+e mantém o pagamento vinculado ao ciclo. Assim que o resultado é confirmado, a aplicação atualiza
+o pagamento e retoma o agendamento na mesma transação. O vencimento original continua servindo
+de base para o próximo ciclo.
 
 Execute os testes unitários com `go test -race ./...`. Com o Compose saudável, acrescente as variáveis para rodar também as integrações.
 
